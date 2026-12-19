@@ -34,8 +34,8 @@ let server: Server;
 let url: string;
 let errorLog: ReturnType<typeof vi.spyOn>;
 
-const get = async () => {
-  const res = await fetch(url);
+const get = async (headers: Record<string, string> = { Authorization: 'Bearer widget-key' }) => {
+  const res = await fetch(url, { headers });
   return { status: res.status, body: (await res.json()) as ArrivalsResponse & { error?: string } };
 };
 
@@ -43,6 +43,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: NOW });
   vi.stubEnv('TMB_APP_ID', 'test-id');
   vi.stubEnv('TMB_APP_KEY', 'secret-key');
+  vi.stubEnv('TMB_WIDGET_KEY', 'widget-key');
   errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   tmbFetch.mockClear();
   tmb = {
@@ -162,6 +163,27 @@ describe('GET /arrivals', () => {
 
     expect(status).toBe(502);
     expect(JSON.stringify([body, errorLog.mock.calls])).not.toMatch(/secret-key|test-id/);
+  });
+
+  it.each([
+    ['no header', {}],
+    ['a wrong key', { Authorization: 'Bearer wrong-key' }],
+    ['an empty key', { Authorization: 'Bearer ' }],
+    ['another scheme', { Authorization: 'Basic widget-key' }],
+  ])('answers 401 and calls nothing with %s', async (_name, headers) => {
+    const { status, body } = await get(headers);
+
+    expect(status).toBe(401);
+    expect(body).toEqual({ error: 'Unauthorized' });
+    expect(tmbFetch).not.toHaveBeenCalled();
+  });
+
+  it('refuses everything when no widget key is configured', async () => {
+    vi.stubEnv('TMB_WIDGET_KEY', '');
+
+    expect((await get()).status).toBe(503);
+    expect((await get({})).status).toBe(503);
+    expect(tmbFetch).not.toHaveBeenCalled();
   });
 
   it('answers 503 and calls nothing when the credentials are missing', async () => {
