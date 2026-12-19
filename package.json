@@ -1,0 +1,26 @@
+{
+  "name": "@negre-co/tmb-api",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Next buses at a fixed set of TMB (Barcelona) stops",
+  "main": "index.ts",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "eslint index.ts config.ts 'src/**/*.ts' --max-warnings=0",
+    "format": "prettier --write index.ts config.ts 'src/**/*.ts' --config ./.prettierrc",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "express": "^4.18.2"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^24.0.0",
+    "eslint": "^9.0.0",
+    "prettier": "^2.8.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.0.0",
+    "vitest": "^4.1.11"
+  }
+}
