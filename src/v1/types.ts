@@ -2,10 +2,8 @@
 export interface TmbStopResponse {
   parades: {
     codi_parada: string | number;
-    nom_parada: string;
     linies_trajectes: {
       nom_linia: string;
-      desti_trajecte: string;
       propers_busos: {
         /** Predicted arrival, epoch milliseconds. */
         temps_arribada: number;
@@ -14,34 +12,25 @@ export interface TmbStopResponse {
   }[];
 }
 
-export interface PredictedArrival {
+export interface StopConfig {
+  id: string;
+  /** The lines reported from this stop; any other is ignored. */
+  lines: string[];
+}
+
+export interface Arrival {
   line: string;
-  destination: string;
   /** Epoch milliseconds. */
   arrivesAt: number;
 }
 
-export interface StopBoard {
-  name: string | null;
-  arrivals: PredictedArrival[];
-}
-
-export interface Arrival extends PredictedArrival {
-  /** Whole minutes left when the response was built, never below 0. */
-  minutes: number;
-}
-
-export interface StopResult {
+export interface StopArrivals {
   id: string;
-  /** Null when TMB lists nothing for the stop, or when the stop failed. */
-  name: string | null;
   arrivals: Arrival[];
-  /** Present only when this stop could not be read. */
-  error?: true;
 }
 
-export interface ArrivalsResponse {
-  /** When the oldest data in the response was fetched, epoch milliseconds. */
-  updatedAt: number;
-  stops: StopResult[];
-}
+/**
+ * Arrival times by line, epoch milliseconds, soonest first. A line with no buses
+ * coming is an empty list; one whose stop could not be read is absent.
+ */
+export type ArrivalsResponse = Record<string, number[]>;

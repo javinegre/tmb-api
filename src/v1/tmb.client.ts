@@ -1,8 +1,8 @@
 import config from '../../config';
-import toStopBoard from './transformer';
-import { StopBoard } from './types';
+import { toArrivals } from './transformer';
+import { Arrival } from './types';
 
-export type FetchStop = (stopId: string) => Promise<StopBoard>;
+export type FetchStop = (stopId: string) => Promise<Arrival[]>;
 
 export class MissingCredentialsError extends Error {
   constructor() {
@@ -27,7 +27,7 @@ const createTmbClient =
     );
     if (!response.ok) throw new Error(`TMB answered HTTP ${response.status}`);
 
-    return toStopBoard(stopId, await response.json(), config.maxArrivalsPerStop);
+    return toArrivals(stopId, await response.json());
   };
 
 export default createTmbClient;

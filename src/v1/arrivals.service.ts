@@ -1,9 +1,10 @@
 import config from '../../config';
 import { FetchStop, MissingCredentialsError } from './tmb.client';
-import { ArrivalsResponse, StopBoard, StopResult } from './types';
+import { toArrivalsByLine } from './transformer';
+import { Arrival, ArrivalsResponse, StopArrivals, StopConfig } from './types';
 
-interface CachedBoard {
-  board: StopBoard;
+interface CachedStop {
+  arrivals: Arrival[];
   fetchedAt: number;
 }
 
@@ -15,12 +16,12 @@ export class AllStopsFailedError extends Error {
   }
 }
 
-const createArrivalsService = (fetchStop: FetchStop, stopIds: string[]): GetArrivals => {
-  const cache = new Map<string, CachedBoard>();
+const createArrivalsService = (fetchStop: FetchStop, stops: StopConfig[]): GetArrivals => {
+  const cache = new Map<string, CachedStop>();
   // Requests that arrive while a stop is being fetched wait for that same call.
-  const pending = new Map<string, Promise<CachedBoard>>();
+  const pending = new Map<string, Promise<CachedStop>>();
 
-  const getBoard = (stopId: string): Promise<CachedBoard> => {
+  const getStop = (stopId: string): Promise<CachedStop> => {
     const cached = cache.get(stopId);
     if (cached && Date.now() - cached.fetchedAt < config.cacheTtlMs) return Promise.resolve(cached);
 
@@ -28,8 +29,8 @@ const createArrivalsService = (fetchStop: FetchStop, stopIds: string[]): GetArri
     if (inFlight) return inFlight;
 
     const request = fetchStop(stopId)
-      .then((board) => {
-        const entry = { board, fetchedAt: Date.now() };
+      .then((arrivals) => {
+        const entry = { arrivals, fetchedAt: Date.now() };
         cache.set(stopId, entry);
         return entry;
       })
@@ -39,38 +40,25 @@ const createArrivalsService = (fetchStop: FetchStop, stopIds: string[]): GetArri
   };
 
   return async () => {
-    const results = await Promise.allSettled(stopIds.map(getBoard));
-    const now = Date.now();
-    const fetchTimes: number[] = [];
+    const results = await Promise.allSettled(stops.map(({ id }) => getStop(id)));
 
-    const stops = results.map((result, index): StopResult => {
-      const id = stopIds[index];
+    const read = results.flatMap((result, index): StopArrivals[] => {
+      const { id } = stops[index];
 
       if (result.status === 'rejected') {
         if (result.reason instanceof MissingCredentialsError) throw result.reason;
         console.error(
-          `[${new Date(now).toUTCString()}] 🚌 TMB Api - stop ${id} failed: ${
-            result.reason?.message
-          }`
+          `[${new Date().toUTCString()}] 🚌 TMB Api - stop ${id} failed: ${result.reason?.message}`
         );
-        return { id, name: null, arrivals: [], error: true };
+        return [];
       }
 
-      const { board, fetchedAt } = result.value;
-      fetchTimes.push(fetchedAt);
-      return {
-        id,
-        name: board.name,
-        arrivals: board.arrivals.map((arrival) => ({
-          ...arrival,
-          minutes: Math.max(0, Math.floor((arrival.arrivesAt - now) / 60_000)),
-        })),
-      };
+      return [{ id, arrivals: result.value.arrivals }];
     });
 
-    if (fetchTimes.length === 0) throw new AllStopsFailedError();
+    if (read.length === 0) throw new AllStopsFailedError();
 
-    return { updatedAt: Math.min(...fetchTimes), stops };
+    return toArrivalsByLine(read, stops, config.maxArrivalsPerLine);
   };
 };
 

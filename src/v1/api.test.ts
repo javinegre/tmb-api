@@ -12,15 +12,14 @@ import type { ArrivalsResponse } from './types';
 const NOW = Date.UTC(2026, 11, 19, 12, 0, 0);
 const inMinutes = (minutes: number) => NOW + minutes * 60_000;
 
-const route = (line: string, destination: string, ...minutes: number[]) => ({
+const route = (line: string, ...minutes: number[]) => ({
   nom_linia: line,
-  desti_trajecte: destination,
   propers_busos: minutes.map((m) => ({ temps_arribada: inMinutes(m), id_bus: 1 })),
 });
 
 const tmbStop = (id: string, ...routes: unknown[]) => ({
   timestamp: NOW,
-  parades: [{ codi_parada: id, nom_parada: `Stop ${id}`, linies_trajectes: routes }],
+  parades: [{ codi_parada: id, linies_trajectes: routes }],
 });
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -36,7 +35,7 @@ let errorLog: ReturnType<typeof vi.spyOn>;
 
 const get = async (headers: Record<string, string> = { Authorization: 'Bearer widget-key' }) => {
   const res = await fetch(url, { headers });
-  return { status: res.status, body: (await res.json()) as ArrivalsResponse & { error?: string } };
+  return { status: res.status, body: (await res.json()) as ArrivalsResponse };
 };
 
 beforeEach(async () => {
@@ -47,13 +46,12 @@ beforeEach(async () => {
   errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   tmbFetch.mockClear();
   tmb = {
-    '1143': () =>
-      reply(tmbStop('1143', route('V15', 'Barceloneta', 9, 2.9), route('H12', 'Gornal', 5))),
-    '234': () => reply(tmbStop('234', route('24', 'Carmel', 1))),
+    '1143': () => reply(tmbStop('1143', route('V23', 9, 2.9), route('D50', 5), route('H10', 1))),
+    '234': () => reply(tmbStop('234', route('H10', 1), route('33', 4), route('V23', 3))),
   };
 
   const app = express();
-  app.use(createApiRoutes(createArrivalsService(createTmbClient(tmbFetch), ['1143', '234'])));
+  app.use(createApiRoutes(createArrivalsService(createTmbClient(tmbFetch), config.stops)));
   await new Promise<void>((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve);
   });
@@ -71,51 +69,36 @@ afterEach(async () => {
 });
 
 describe('GET /arrivals', () => {
-  it('merges the lines of each stop, soonest first', async () => {
+  it('reports the configured lines of each stop, soonest first', async () => {
     const { status, body } = await get();
 
     expect(status).toBe(200);
     expect(body).toEqual({
-      updatedAt: NOW,
-      stops: [
-        {
-          id: '1143',
-          name: 'Stop 1143',
-          arrivals: [
-            { line: 'V15', destination: 'Barceloneta', arrivesAt: inMinutes(2.9), minutes: 2 },
-            { line: 'H12', destination: 'Gornal', arrivesAt: inMinutes(5), minutes: 5 },
-            { line: 'V15', destination: 'Barceloneta', arrivesAt: inMinutes(9), minutes: 9 },
-          ],
-        },
-        {
-          id: '234',
-          name: 'Stop 234',
-          arrivals: [{ line: '24', destination: 'Carmel', arrivesAt: inMinutes(1), minutes: 1 }],
-        },
-      ],
+      D50: [inMinutes(5)],
+      V23: [inMinutes(2.9), inMinutes(9)],
+      '33': [inMinutes(4)],
+      '34': [],
+      H10: [inMinutes(1)],
     });
   });
 
-  it('caps the arrivals of a stop', async () => {
-    const many = Array.from({ length: config.maxArrivalsPerStop + 5 }, (_, i) => i);
-    tmb['1143'] = () => reply(tmbStop('1143', route('V15', 'Barceloneta', ...many)));
+  it('caps the arrivals of a line across its destinations', async () => {
+    tmb['1143'] = () => reply(tmbStop('1143', route('V23', 8, 4), route('V23', 2, 6)));
 
-    expect((await get()).body.stops[0].arrivals).toHaveLength(config.maxArrivalsPerStop);
+    expect((await get()).body.V23).toEqual([inMinutes(2), inMinutes(4)]);
   });
 
   it('treats a stop with nothing listed as empty, not failed', async () => {
     tmb['234'] = () => reply({ timestamp: NOW, parades: [] });
 
-    expect((await get()).body.stops[1]).toEqual({ id: '234', name: null, arrivals: [] });
+    expect((await get()).body).toMatchObject({ '33': [], '34': [], H10: [] });
   });
 
-  it('serves from cache within the TTL, recounting the minutes, then refetches', async () => {
-    await get();
+  it('serves from cache within the TTL, then refetches', async () => {
+    const first = await get();
     vi.setSystemTime(NOW + config.cacheTtlMs - 1);
-    const cached = await get();
+    expect((await get()).body).toEqual(first.body);
     expect(tmbFetch).toHaveBeenCalledTimes(2);
-    expect(cached.body.updatedAt).toBe(NOW);
-    expect(cached.body.stops[1].arrivals[0].minutes).toBe(0);
 
     vi.setSystemTime(NOW + config.cacheTtlMs);
     await get();
@@ -128,7 +111,9 @@ describe('GET /arrivals', () => {
     const answer = tmb['1143'];
     tmb['1143'] = () => gate.then(answer);
 
-    const service = createArrivalsService(createTmbClient(tmbFetch), ['1143']);
+    const service = createArrivalsService(createTmbClient(tmbFetch), [
+      { id: '1143', lines: ['V23'] },
+    ]);
     const both = Promise.all([service(), service()]);
     release();
     await both;
@@ -142,20 +127,22 @@ describe('GET /arrivals', () => {
     ['an unexpected shape', () => reply({ data: { ibus: [] } })],
     [
       'an arrival with no time',
-      () => reply(tmbStop('234', { ...route('24', 'Carmel'), propers_busos: [{}] })),
+      () => reply(tmbStop('234', { ...route('33'), propers_busos: [{}] })),
     ],
-  ])('flags only the stop that failed with %s, and retries it', async (_name, failure) => {
-    const working = tmb['234'];
-    tmb['234'] = failure;
-    const { status, body } = await get();
+  ])(
+    'leaves out only the lines of the stop that failed with %s, and retries it',
+    async (_name, failure) => {
+      const working = tmb['234'];
+      tmb['234'] = failure;
+      const { status, body } = await get();
 
-    expect(status).toBe(200);
-    expect(body.stops[0].arrivals).toHaveLength(3);
-    expect(body.stops[1]).toEqual({ id: '234', name: null, arrivals: [], error: true });
+      expect(status).toBe(200);
+      expect(Object.keys(body).sort()).toEqual(['D50', 'V23']);
 
-    tmb['234'] = working;
-    expect((await get()).body.stops[1].error).toBeUndefined();
-  });
+      tmb['234'] = working;
+      expect((await get()).body.H10).toEqual([inMinutes(1)]);
+    }
+  );
 
   it('answers 502 when every stop failed, without leaking the credentials', async () => {
     tmb = { '1143': () => reply({}, 401), '234': () => reply({}, 401) };

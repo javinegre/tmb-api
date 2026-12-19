@@ -16,32 +16,29 @@ Generate one with `openssl rand -hex 32`. Don't send it in the URL, which ends u
 in nginx's access log. To replace it, change the variable, reload the host process
 and update the widget.
 
-The stops are fixed in `config.ts`, so a leaked key can't be used as an open proxy
+The stops and lines are fixed in `config.ts`, so a leaked key can't be used as an open proxy
 on our TMB quota.
 
 ```json
 {
-  "updatedAt": 1797681600000,
-  "stops": [
-    {
-      "id": "1143",
-      "name": "Stop name",
-      "arrivals": [
-        { "line": "V15", "destination": "Barceloneta", "arrivesAt": 1797681780000, "minutes": 3 }
-      ]
-    }
-  ]
+  "D50": [1797703758000, 1797704264000],
+  "V23": [1797702989000, 1797703673000],
+  "33": [1797703175000, 1797704101000],
+  "34": [1797702981000, 1797704119000],
+  "H10": [1797702468000, 1797703568000]
 }
 ```
 
-- Times are epoch milliseconds. `minutes` is rounded down and was right when the
-  response was sent; use `arrivesAt` for anything that stays on screen.
-- Arrivals cover all lines, soonest first, 10 per stop at most.
-- With no buses coming `arrivals` is empty, and `name` can be `null`.
+- D50 and V23 are read at stop 1143; 33, 34 and H10 at stop 234. Other lines, and
+  these lines at the other stop, are ignored.
+- Times are epoch milliseconds, soonest first, 2 per line at most.
+- A line with no buses coming is `[]`. A line that is missing is one whose stop
+  could not be read.
+- Look lines up by name: JSON parsers may put `33` and `34` first.
 
 | Status | Meaning |
 | --- | --- |
-| 200 | At least one stop was read. One that wasn't has `"error": true` |
+| 200 | At least one stop was read. The lines of one that wasn't are missing |
 | 401 | The key is missing or wrong |
 | 502 | No stop could be read from TMB |
 | 503 | `TMB_WIDGET_KEY`, `TMB_APP_ID` or `TMB_APP_KEY` is not set on the server |
