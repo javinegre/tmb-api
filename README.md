@@ -38,7 +38,8 @@ on our TMB quota.
 | 502 | No stop could be read from TMB |
 | 503 | `TMB_APP_ID` or `TMB_APP_KEY` is not set on the server |
 
-Each stop is cached in memory for 30 s, and simultaneous requests share one call.
+Each stop is cached in memory for 30 s, also when it could not be read, and
+simultaneous requests share one call. So TMB gets at most 2 calls per 30 s.
 
 ## Upstream
 

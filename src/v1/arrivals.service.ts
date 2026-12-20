@@ -4,8 +4,10 @@ import { toArrivalsByLine } from './transformer';
 import { Arrival, ArrivalsResponse, StopArrivals, StopConfig } from './types';
 
 interface CachedStop {
-  arrivals: Arrival[];
-  fetchedAt: number;
+  /** Rejected when the stop could not be read: failures are cached too. */
+  arrivals: Promise<Arrival[]>;
+  /** Unset while TMB is being asked: requests that arrive then share the call. */
+  settledAt?: number;
 }
 
 export type GetArrivals = () => Promise<ArrivalsResponse>;
@@ -18,25 +20,33 @@ export class AllStopsFailedError extends Error {
 
 const createArrivalsService = (fetchStop: FetchStop, stops: StopConfig[]): GetArrivals => {
   const cache = new Map<string, CachedStop>();
-  // Requests that arrive while a stop is being fetched wait for that same call.
-  const pending = new Map<string, Promise<CachedStop>>();
 
-  const getStop = (stopId: string): Promise<CachedStop> => {
+  const getStop = (stopId: string): Promise<Arrival[]> => {
     const cached = cache.get(stopId);
-    if (cached && Date.now() - cached.fetchedAt < config.cacheTtlMs) return Promise.resolve(cached);
+    if (
+      cached &&
+      (cached.settledAt === undefined || Date.now() - cached.settledAt < config.cacheTtlMs)
+    ) {
+      return cached.arrivals;
+    }
 
-    const inFlight = pending.get(stopId);
-    if (inFlight) return inFlight;
-
-    const request = fetchStop(stopId)
-      .then((arrivals) => {
-        const entry = { arrivals, fetchedAt: Date.now() };
-        cache.set(stopId, entry);
-        return entry;
-      })
-      .finally(() => pending.delete(stopId));
-    pending.set(stopId, request);
-    return request;
+    const entry: CachedStop = { arrivals: fetchStop(stopId) };
+    cache.set(stopId, entry);
+    entry.arrivals.then(
+      () => {
+        entry.settledAt = Date.now();
+      },
+      (err) => {
+        entry.settledAt = Date.now();
+        // Logged here, once per call to TMB, and not for each request served from cache.
+        // Missing credentials are logged by the route.
+        if (err instanceof MissingCredentialsError) return;
+        console.error(
+          `[${new Date().toUTCString()}] 🚌 TMB Api - stop ${stopId} failed: ${err?.message}`
+        );
+      }
+    );
+    return entry.arrivals;
   };
 
   return async () => {
@@ -47,13 +57,10 @@ const createArrivalsService = (fetchStop: FetchStop, stops: StopConfig[]): GetAr
 
       if (result.status === 'rejected') {
         if (result.reason instanceof MissingCredentialsError) throw result.reason;
-        console.error(
-          `[${new Date().toUTCString()}] 🚌 TMB Api - stop ${id} failed: ${result.reason?.message}`
-        );
         return [];
       }
 
-      return [{ id, arrivals: result.value.arrivals }];
+      return [{ id, arrivals: result.value }];
     });
 
     if (read.length === 0) throw new AllStopsFailedError();

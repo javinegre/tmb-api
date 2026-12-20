@@ -134,7 +134,7 @@ describe('GET /arrivals', () => {
       () => reply(tmbStop('234', { ...route('33'), propers_busos: [{}] })),
     ],
   ])(
-    'leaves out only the lines of the stop that failed with %s, and retries it',
+    'leaves out only the lines of the stop that failed with %s, and retries it after the TTL',
     async (_name, failure) => {
       const working = tmb['234'];
       tmb['234'] = failure;
@@ -144,6 +144,12 @@ describe('GET /arrivals', () => {
       expect(Object.keys(body).sort()).toEqual(['D50', 'V23']);
 
       tmb['234'] = working;
+      vi.setSystemTime(NOW + config.cacheTtlMs - 1);
+      expect((await get()).body).toEqual(body);
+      expect(tmbFetch).toHaveBeenCalledTimes(2);
+      expect(errorLog).toHaveBeenCalledTimes(1);
+
+      vi.setSystemTime(NOW + config.cacheTtlMs);
       expect((await get()).body.H10).toEqual([inMinutes(1)]);
     }
   );
@@ -154,6 +160,9 @@ describe('GET /arrivals', () => {
 
     expect(status).toBe(502);
     expect(JSON.stringify([body, errorLog.mock.calls])).not.toMatch(/secret-key|test-id/);
+
+    expect((await get()).status).toBe(502);
+    expect(tmbFetch).toHaveBeenCalledTimes(2);
   });
 
   it('answers 503 and calls nothing when the credentials are missing', async () => {
