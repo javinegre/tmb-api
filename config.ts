@@ -1,9 +1,9 @@
 export default {
   tmbApiBaseUrl: 'https://api.tmb.cat/v1',
   /**
-   * The only stops served, and the lines reported from each. Fixed here rather
-   * than taken from the request, so that a leaked widget key can't be used to
-   * spend our TMB quota on other stops.
+   * The only stops served, and the lines reported from each. The route is
+   * public, so they are fixed here rather than taken from the request: nobody can
+   * use it to spend our TMB quota on other stops.
    *
    * The response is keyed by line alone, so list each line under one stop only.
    */

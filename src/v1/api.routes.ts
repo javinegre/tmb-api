@@ -1,15 +1,13 @@
 import { Router } from 'express';
 
 import { AllStopsFailedError, GetArrivals } from './arrivals.service';
-import requireKey from './require-key';
 import { MissingCredentialsError } from './tmb.client';
 
 const createApiRoutes = (getArrivals: GetArrivals): Router => {
   const routes = Router();
 
-  routes.use(requireKey);
-
   routes.get('/arrivals', async (_req, res) => {
+    res.set('Cache-Control', 'no-store');
     try {
       res.json(await getArrivals());
     } catch (err) {
