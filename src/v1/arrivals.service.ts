@@ -10,7 +10,24 @@ interface CachedStop {
   settledAt?: number;
 }
 
-export type GetArrivals = () => Promise<ArrivalsResponse>;
+/**
+ * How each stop was answered: from a settled cache entry (hit), by joining a call
+ * to TMB already under way (shared), or by a new call (miss).
+ */
+export type CacheStatus = 'hit' | 'shared' | 'miss';
+
+export interface StopTrace {
+  cache: CacheStatus;
+  failed: boolean;
+}
+
+/**
+ * Filled in by GetArrivals as it goes, so it is complete even when the call throws.
+ * A Map, not an object, to keep the configured order: an object puts stop ids first.
+ */
+export type ArrivalsTrace = Map<string, StopTrace>;
+
+export type GetArrivals = (trace?: ArrivalsTrace) => Promise<ArrivalsResponse>;
 
 export class AllStopsFailedError extends Error {
   constructor() {
@@ -21,13 +38,13 @@ export class AllStopsFailedError extends Error {
 const createArrivalsService = (fetchStop: FetchStop, stops: StopConfig[]): GetArrivals => {
   const cache = new Map<string, CachedStop>();
 
-  const getStop = (stopId: string): Promise<Arrival[]> => {
+  const getStop = (stopId: string): { arrivals: Promise<Arrival[]>; cache: CacheStatus } => {
     const cached = cache.get(stopId);
-    if (
-      cached &&
-      (cached.settledAt === undefined || Date.now() - cached.settledAt < config.cacheTtlMs)
-    ) {
-      return cached.arrivals;
+    if (cached && cached.settledAt === undefined) {
+      return { arrivals: cached.arrivals, cache: 'shared' };
+    }
+    if (cached?.settledAt !== undefined && Date.now() - cached.settledAt < config.cacheTtlMs) {
+      return { arrivals: cached.arrivals, cache: 'hit' };
     }
 
     const entry: CachedStop = { arrivals: fetchStop(stopId) };
@@ -46,11 +63,22 @@ const createArrivalsService = (fetchStop: FetchStop, stops: StopConfig[]): GetAr
         );
       }
     );
-    return entry.arrivals;
+    return { arrivals: entry.arrivals, cache: 'miss' };
   };
 
-  return async () => {
-    const results = await Promise.allSettled(stops.map(({ id }) => getStop(id)));
+  return async (trace = new Map()) => {
+    const results = await Promise.allSettled(
+      stops.map(({ id }) => {
+        const { arrivals, cache } = getStop(id);
+        trace.set(id, { cache, failed: false });
+        return arrivals;
+      })
+    );
+
+    results.forEach((result, index) => {
+      const stop = trace.get(stops[index].id);
+      if (stop && result.status === 'rejected') stop.failed = true;
+    });
 
     const read = results.flatMap((result, index): StopArrivals[] => {
       const { id } = stops[index];

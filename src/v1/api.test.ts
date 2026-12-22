@@ -32,6 +32,7 @@ const tmbFetch = vi.fn(async (url: string | URL | Request) =>
 let server: Server;
 let url: string;
 let errorLog: ReturnType<typeof vi.spyOn>;
+let requestLog: ReturnType<typeof vi.spyOn>;
 
 const get = async () => {
   const res = await fetch(url);
@@ -47,6 +48,7 @@ beforeEach(async () => {
   vi.stubEnv('TMB_APP_ID', 'test-id');
   vi.stubEnv('TMB_APP_KEY', 'secret-key');
   errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  requestLog = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   tmbFetch.mockClear();
   tmb = {
     '1143': () => reply(tmbStop('1143', route('V23', 9, 2.9), route('D50', 5), route('H10', 1))),
@@ -109,6 +111,31 @@ describe('GET /arrivals', () => {
     expect(tmbFetch).toHaveBeenCalledTimes(4);
   });
 
+  it('logs each request with its time, status and how each stop was answered', async () => {
+    tmb['234'] = () => reply({}, 500);
+    await get();
+    vi.setSystemTime(NOW + 1_000);
+    await get();
+
+    expect(requestLog.mock.calls.map(([line]: unknown[]) => line)).toEqual([
+      expect.stringMatching(
+        /^\[Sat, 19 Dec 2026 12:00:00 GMT\] .* GET \/arrivals 200 in \d+ ms: 1143 miss, 234 miss failed$/
+      ),
+      expect.stringMatching(
+        /^\[Sat, 19 Dec 2026 12:00:01 GMT\] .* GET \/arrivals 200 in \d+ ms: 1143 hit, 234 hit failed$/
+      ),
+    ]);
+  });
+
+  it('logs the request even when it is not answered with arrivals', async () => {
+    vi.stubEnv('TMB_APP_KEY', '');
+    await get();
+
+    expect(requestLog).toHaveBeenCalledWith(
+      expect.stringMatching(/GET \/arrivals 503 in \d+ ms: 1143 miss failed, 234 miss failed$/)
+    );
+  });
+
   it('shares one TMB call between simultaneous requests', async () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => (release = resolve));
@@ -118,11 +145,16 @@ describe('GET /arrivals', () => {
     const service = createArrivalsService(createTmbClient(tmbFetch), [
       { id: '1143', lines: ['V23'] },
     ]);
-    const both = Promise.all([service(), service()]);
+    const traces = [new Map(), new Map()];
+    const both = Promise.all(traces.map((trace) => service(trace)));
     release();
     await both;
 
     expect(tmbFetch).toHaveBeenCalledTimes(1);
+    expect(traces).toEqual([
+      new Map([['1143', { cache: 'miss', failed: false }]]),
+      new Map([['1143', { cache: 'shared', failed: false }]]),
+    ]);
   });
 
   it.each([

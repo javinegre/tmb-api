@@ -41,6 +41,14 @@ on our TMB quota.
 Each stop is cached in memory for 30 s, also when it could not be read, and
 simultaneous requests share one call. So TMB gets at most 2 calls per 30 s.
 
+Each request logs one line to stdout (so `pm2 logs`), with how each stop was
+answered: `hit` from cache, `shared` by joining a call under way, `miss` by a
+new call to TMB, and `failed` if it could not be read:
+
+```
+[Tue, 22 Dec 2026 12:00:00 GMT] 🚌 TMB Api - GET /arrivals 200 in 143 ms: 1143 miss, 234 hit
+```
+
 ## Upstream
 
 `https://api.tmb.cat/v1/itransit/bus/parades/{stop}`, with the credentials from
